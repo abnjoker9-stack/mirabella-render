@@ -1,0 +1,470 @@
+# Shot B (frames 150-419): build the house, roof to r=0.4 with a setback.
+#   blender -b mirabella_house_plot_v2.blend --python shotb_anim.py -- <outdir> <start> <end> <step> <pct> <spp> [render=1]
+import bpy, bmesh, sys, os, math, json
+from mathutils import Vector as V, Matrix
+from bpy_extras.object_utils import world_to_camera_view
+
+a = sys.argv[sys.argv.index("--") + 1:]
+OUT, F0, F1, STEP, PCT, SPP = a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]), int(a[5])
+DO_RENDER = (a[6] != "0") if len(a) > 6 else True
+os.makedirs(OUT, exist_ok=True)
+sc = bpy.context.scene
+OB = bpy.data.objects
+def upd(): bpy.context.view_layer.update()
+REP = {}
+ORIG_HIDDEN = {o.name for o in bpy.data.objects if o.hide_render}
+HITS = []          # (frame, text)
+
+# ------------------------------------------------------------------ constants
+S0, S1 = 150, 419
+CAM = OB["Cam_Mira_Front34"]
+sc.camera = CAM; CAM.data.dof.use_dof = False
+PLOT = OB["MIRA_Plot_ROOT"]; LIFT = OB["MIRA_Roof_LIFT"]
+REP["plot_mw"] = [list(r) for r in PLOT.matrix_world]; REP["lift_mw"] = [list(r) for r in LIFT.matrix_world]
+
+def wbb(objs):
+    pts = []
+    for o in objs:
+        pts += [o.matrix_world @ V(c) for c in o.bound_box]
+    return V([min(p[i] for p in pts) for i in range(3)]), V([max(p[i] for p in pts) for i in range(3)])
+
+def key_hide(o, show_from, hide_from=None):
+    """hidden before show_from, shown from it (and hidden again from hide_from)."""
+    if o.name in ORIG_HIDDEN: return
+    o.hide_render = True; o.keyframe_insert("hide_render", frame=-100)
+    o.hide_render = False; o.keyframe_insert("hide_render", frame=show_from)
+    if hide_from is not None:
+        o.hide_render = True; o.keyframe_insert("hide_render", frame=hide_from)
+    o.hide_render = (show_from > S0)
+
+def always_hide(o):
+    o.hide_render = True; o.hide_viewport = True
+
+def set_interp(o, kind='CONSTANT', path=None):
+    ad = o.animation_data
+    if not ad or not ad.action: return
+    for fc in ad.action.fcurves:
+        if path is None or fc.data_path == path:
+            for k in fc.keyframe_points: k.interpolation = kind
+
+def keys(o, path, idx, pts, interp=None):
+    """pts: list of (frame, value[, interpolation for the segment leaving this key, easing])"""
+    for p in pts:
+        f, v = p[0], p[1]
+        arr = getattr(o, path); arr[idx] = v
+        o.keyframe_insert(path, index=idx, frame=f)
+    fc = o.animation_data.action.fcurves.find(path, index=idx)
+    for p in pts:
+        for k in fc.keyframe_points:
+            if abs(k.co[0] - p[0]) < 1e-3:
+                k.interpolation = p[2] if len(p) > 2 else (interp or 'BEZIER')
+                if len(p) > 3: k.easing = p[3]
+                if k.interpolation == 'BEZIER': k.handle_left_type = k.handle_right_type = 'AUTO_CLAMPED'
+
+def make_pivot(name, objs, pivot):
+    e = OB.new(name, None); sc.collection.objects.link(e)
+    e.location = pivot; upd()
+    for o in objs:
+        mw = o.matrix_world.copy(); o.parent = e; o.matrix_parent_inverse = Matrix(); o.matrix_world = mw; upd()
+    return e
+
+# ------------------------------------------------------------------ hidden for the whole shot
+hide_names = []
+for o in OB:
+    n = o.name
+    if n.startswith("Mira_Char") or n.startswith("Mira_Cat") or n.startswith("Mira_Bow") or n == "MIRA_Bow" \
+       or n.startswith("Mira_Sign_"):
+        always_hide(o); hide_names.append(n)
+cc = bpy.data.collections.get("Mira_Character")
+if cc:
+    for o in cc.all_objects: always_hide(o); hide_names.append(o.name)
+for root in ("MIRA_Bow", "Mira_CatGrey_ROOT", "Mira_CatWhite_ROOT", "Mira_Char_rig"):
+    r = OB.get(root)
+    if r:
+        for o in r.children_recursive: always_hide(o); hide_names.append(o.name)
+REP["hidden_always"] = sorted(set(hide_names))
+
+# ------------------------------------------------------------------ cutter helper (boolean)
+def cutter(name, lo, hi):
+    me = bpy.data.meshes.new(name); bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0); bm.to_mesh(me); bm.free()
+    c = OB.new(name, me); sc.collection.objects.link(c)
+    c.location = (V(lo) + V(hi)) / 2; c.scale = V(hi) - V(lo)
+    c.display_type = 'BOUNDS'; c.hide_render = True; upd()
+    return c
+
+def baked_copy(src, name):
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(src.evaluated_get(dg))
+    o = OB.new(name, me); sc.collection.objects.link(o)
+    o.parent = src.parent; o.matrix_parent_inverse = src.matrix_parent_inverse.copy(); o.matrix_world = src.matrix_world.copy()
+    upd(); return o
+
+def bool_slice(src, name, zlo, zhi):
+    o = baked_copy(src, name)
+    c = cutter("CUT_" + name, (-20, -20, zlo), (20, 20, zhi))
+    m = o.modifiers.new("cut", 'BOOLEAN'); m.operation = 'INTERSECT'; m.object = c; m.solver = 'EXACT'
+    upd()
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+    o.modifiers.remove(m); old = o.data; o.data = me; bpy.data.meshes.remove(old)
+    bpy.data.objects.remove(c); upd()
+    return o
+
+# ------------------------------------------------------------------ house pieces
+walls = OB["Mira_Walls_PinkPlaster"]
+corners = [OB[n] for n in ("Mira_Corner_+1_3", "Mira_Corner_+1_8", "Mira_Corner_-1_3", "Mira_Corner_-1_8")]
+found = OB["Mira_Foundation"]; floor = OB["Mira_Floor_Wood"]; cap = OB["Mira_WallCap_WhiteTrim"]
+ZW0, ZW1, NROW = 0.30, 2.75, 8
+zr = [ZW0 + (ZW1 - ZW0) * i / NROW for i in range(NROW + 1)]
+rows = []
+for k in range(NROW):
+    lo = zr[k] - (0.05 if k == 0 else 0.0); hi = zr[k + 1] + (0.05 if k == NROW - 1 else 0.0)
+    pieces = [bool_slice(walls, f"B_WallRow{k}", lo, hi)] + [bool_slice(c, f"B_CornerRow{k}_{i}", lo, hi) for i, c in enumerate(corners)]
+    rows.append(pieces)
+    REP[f"row{k}_nverts"] = [len(p.data.vertices) for p in pieces]
+for o in [walls] + corners: always_hide(o)
+
+# window / door / flower-box groups
+def group(prefix): return [o for o in OB if o.name.startswith(prefix) and o.type in ('MESH', 'CURVE')]
+WIN = {w: group(f"Mira_Win_{w}_") for w in ("FrontL", "FrontR", "RightB", "LeftA", "LeftB")}
+DOOR = group("Mira_Door_")
+FBL = group("Mira_FlowerBox_L") + group("Mira_FB_L_"); FBR = group("Mira_FlowerBox_R") + group("Mira_FB_R_")
+
+# interior (minus character and cats): appears when the walls are done
+interior = []
+ic = bpy.data.collections.get("Mira_Interior")
+if ic:
+    interior = [o for o in ic.all_objects if o.name not in REP["hidden_always"]]
+
+# roof
+TILES = [OB["Mira_RoofTiles_Front"], OB["Mira_RoofTiles_Back"]]
+SLABS = [OB["Mira_Roof_Front"], OB["Mira_Roof_Back"]]
+ROOF_CUT_OBJS = SLABS + [OB[n] for n in ("Mira_Gable_L", "Mira_Gable_R", "Mira_Fascia_+1+1", "Mira_Fascia_+1-1", "Mira_Fascia_-1+1",
+                                          "Mira_Fascia_-1-1", "Mira_EaveBoard_+1", "Mira_EaveBoard_-1", "Mira_Roof_RidgeCap")]
+CHIM = [OB["Mira_Chimney"], OB["Mira_Chimney_Cap"], OB["Mira_Chimney_CurlPipe"]]
+tb_lo, tb_hi = wbb(TILES)
+Z0, Z1 = 2.595, 4.62      # r=0 eaves (lowest tile point), r=1 ridge (highest tile point); world/plot z with the roof not lifted
+REP["tiles_bb"] = [list(tb_lo), list(tb_hi)]
+def zcut(r): return Z0 + r * (Z1 - Z0)
+
+# split tiles into rows (islands clustered by centre height)
+def split_rows(src, side):
+    me = src.data; mw = src.matrix_world
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table()
+    seen = set(); islands = []
+    for f in bm.faces:
+        if f.index in seen: continue
+        stack = [f]; isl = []; seen.add(f.index)
+        while stack:
+            g = stack.pop(); isl.append(g.index)
+            for e in g.edges:
+                for h in e.link_faces:
+                    if h.index not in seen: seen.add(h.index); stack.append(h)
+        vs = {v.index for i in isl for v in bm.faces[i].verts}
+        c = sum((mw @ bm.verts[v].co for v in vs), V()) / len(vs) if False else None
+        islands.append((isl, vs))
+    bm.verts.ensure_lookup_table()
+    info = []
+    for isl, vs in islands:
+        pts = [mw @ bm.verts[v].co for v in vs]
+        c = sum(pts, V()) / len(pts)
+        info.append((c.z, isl, c))
+    info.sort(key=lambda t: t[0])
+    groups = []; 
+    for t in info:
+        if groups and t[0] - groups[-1][-1][0] < 0.04: groups[-1].append(t)
+        else: groups.append([t])
+    out = []
+    for gi, g in enumerate(groups):
+        keep = {i for t in g for i in t[1]}
+        b2 = bm.copy(); b2.faces.ensure_lookup_table()
+        bmesh.ops.delete(b2, geom=[f for f in b2.faces if f.index not in keep], context='FACES')
+        m2 = bpy.data.meshes.new(f"B_Tiles{side}_{gi}"); b2.to_mesh(m2); b2.free()
+        for mat in me.materials: m2.materials.append(mat)
+        o = OB.new(f"B_Tiles{side}_{gi}", m2); sc.collection.objects.link(o)
+        o.parent = src.parent; o.matrix_parent_inverse = src.matrix_parent_inverse.copy(); o.matrix_world = src.matrix_world.copy()
+        zc = sum(t[0] for t in g) / len(g)
+        cen = sum((t[2] for t in g), V()) / len(g)
+        out.append(dict(obj=o, zc=zc, h=(zc - Z0) / (Z1 - Z0), n=len(g), cen=cen))
+    bm.free(); upd()
+    return out
+TROWS = {"Front": split_rows(TILES[0], "Front"), "Back": split_rows(TILES[1], "Back")}
+for t in TILES: always_hide(t)
+REP["tile_rows"] = {s: [(round(r["zc"], 3), round(r["h"], 3), r["n"]) for r in v] for s, v in TROWS.items()}
+
+# roof slope direction (front) from the row centres
+fr = TROWS["Front"]; d = (fr[0]["cen"] - fr[-1]["cen"]); d.x = 0; SLOPE_DOWN = d.normalized()
+NORMAL_OUT = V((0, SLOPE_DOWN.z, -SLOPE_DOWN.y)) if SLOPE_DOWN.z < 0 else V((0, -SLOPE_DOWN.z, SLOPE_DOWN.y))
+if NORMAL_OUT.z < 0: NORMAL_OUT = -NORMAL_OUT
+REP["slope_down"] = list(SLOPE_DOWN); REP["normal_out"] = list(NORMAL_OUT)
+
+# ------------------------------------------------------------------ camera-frame helpers
+sc.render.resolution_x, sc.render.resolution_y = 1080, 1920
+def ndc(p): return world_to_camera_view(sc, CAM, V(p))
+def z_at_ndc_y(x, y, target):
+    lo, hi = -5.0, 40.0
+    for _ in range(60):
+        m = (lo + hi) / 2
+        if ndc((x, y, m)).y < target: lo = m
+        else: hi = m
+    return (lo + hi) / 2
+
+# ------------------------------------------------------------------ animation primitives
+TW = []   # tweezer tip keys: (frame, (x,y,z), open_deg)
+def tw(f, p, ang=3.0): TW.append((f, V(p), ang))
+
+def rise(objs, name, zlo, L, tip=None, label=None, dur=5):
+    """piece grows up from its bottom (scale z 0 -> 1.10), pressed to 1.0 by the tweezers at L, settles."""
+    bl, bh = wbb(objs)
+    e = make_pivot(name, objs, V(((bl.x + bh.x) / 2, (bl.y + bh.y) / 2, zlo)))
+    for o in objs: key_hide(o, L - dur)
+    keys(e, "scale", 2, [(L - dur - 1, 0.001, 'CONSTANT'), (L - dur, 0.02, 'SINE', 'EASE_OUT'), (L - 1, 1.10, 'QUAD', 'EASE_IN'),
+                         (L, 0.96, 'SINE', 'EASE_OUT'), (L + 2, 1.015, 'SINE', 'EASE_IN_OUT'), (L + 4, 1.0, 'CONSTANT')])
+    if tip is not None:
+        top = bh.z
+        tw(L - 1, (tip[0], tip[1], zlo + (top - zlo) * 1.10), 2.5)
+        tw(L, (tip[0], tip[1], top), 2.5)
+        tw(L + 3, (tip[0], tip[1], top + 0.45), 5.0)
+    HITS.append((L, label or name))
+    return e
+
+def pop(objs, name, L, tip=None, label=None):
+    bl, bh = wbb(objs)
+    e = make_pivot(name, objs, (bl + bh) / 2)
+    for o in objs: key_hide(o, L - 4)
+    for i in range(3):
+        keys(e, "scale", i, [(L - 5, 0.001, 'CONSTANT'), (L - 4, 0.05, 'BACK', 'EASE_OUT'), (L - 1, 1.15, 'SINE', 'EASE_IN_OUT'),
+                             (L + 1, 0.95, 'SINE', 'EASE_IN_OUT'), (L + 3, 1.0, 'CONSTANT')])
+    if tip is not None:
+        tw(L - 2, (tip[0], tip[1], tip[2] + 0.35), 3.0)
+        tw(L, tip, 2.0)
+        tw(L + 2, (tip[0], tip[1], tip[2] + 0.4), 5.0)
+    HITS.append((L, label or name))
+    return e
+
+def drop(o, L, h, D, label, bounce=0.03):
+    """drop by delta_location z (parent space == world z here), lands at L with a small bounce."""
+    key_hide(o, L - D)
+    keys(o, "delta_location", 2, [(L - D, h, 'QUAD', 'EASE_IN'), (L, 0.0, 'SINE', 'EASE_OUT'), (L + 2, bounce, 'SINE', 'EASE_IN'), (L + 4, 0.0, 'CONSTANT')])
+    if label: HITS.append((L, label))
+
+# ------------------------------------------------------------------ schedule
+FRONT_Y = 3.53     # front face of the walls / cap
+# 150: tweezers just entering from the top edge above the plot centre
+p_enter = (0.0, 3.6, 0.0); p_enter = (0.0, 3.6, z_at_ndc_y(0.0, 3.6, 0.985))
+tw(150, p_enter, 4.0)
+L_FOUND, L_FLOOR = 164, 176
+rise([found], "PV_Found", 0.0, L_FOUND, tip=(-1.4, 3.6), label="foundation lands")
+fl_parts = [floor]
+rise(fl_parts, "PV_Floor", 0.27, L_FLOOR, tip=(1.2, 4.0), label="wood floor clicks in")
+# wall rows: intervals shrink (build speeds up)
+L = 190; gaps = [15, 13, 12, 11, 10, 9, 8, 7]
+xs = [-2.4, 2.4, -0.9, 1.0, -2.6, 2.6, -0.3, 1.6]
+L_ROWS = []
+for k in range(NROW):
+    rise(rows[k], f"PV_Row{k}", zr[k] - (0.05 if k == 0 else 0.0), L, tip=(xs[k], 3.71), label=f"wall row {k+1}/{NROW} lands")
+    L_ROWS.append(L); L += gaps[k]
+L_CAP = L
+rise([cap], "PV_Cap", 2.65, L_CAP, tip=(0.6, FRONT_Y + 0.06), label="white wall cap clicks on", dur=4)
+for o in interior: key_hide(o, L_CAP)
+# windows / door / flower boxes pop in
+L = L_CAP + 7
+win_order = [("FrontL", (-1.85, 3.52, 2.105)), ("FrontR", (1.85, 3.52, 2.105)), ("RightB", (3.39, 7.75, 2.105)),
+             ("LeftA", (-3.39, 5.0, 2.105)), ("LeftB", (-3.39, 7.75, 2.105))]
+for i, (w, tip) in enumerate(win_order):
+    pop(WIN[w], f"PV_Win{w}", L, tip=tip if i < 3 else None, label=f"window {w} pops in")
+    L += [5, 5, 4, 3, 3][i]
+L_DOOR = L + 1
+pop(DOOR, "PV_Door", L_DOOR, tip=(0.0, 3.5, 2.48), label="door pops in")
+L_FB = L_DOOR + 5
+pop(FBL, "PV_FBL", L_FB, label="left flower box pops in"); pop(FBR, "PV_FBR", L_FB + 3, label="right flower box pops in")
+# chimney: carried in from above the top edge, lands with a bounce
+L_CHIM = L_FB + 13
+cl, ch = wbb(CHIM)
+# hidden support under the chimney so it does not float above the unfinished roof (inside the attic once r>=~0.75)
+me = bpy.data.meshes.new("B_ChimneyStack"); bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0); bm.to_mesh(me); bm.free()
+stack = OB.new("B_ChimneyStack", me); sc.collection.objects.link(stack)
+c_lo, c_hi = wbb([OB["Mira_Chimney"]])
+STK_LO = V((c_lo.x + 0.03, c_lo.y + 0.03, 1.80)); STK_HI = V((c_hi.x - 0.03, c_hi.y - 0.03, c_lo.z + 0.10))
+stack.location = (STK_LO + STK_HI) / 2; stack.scale = STK_HI - STK_LO
+me.materials.append(OB["Mira_Chimney"].material_slots[0].material)
+bv = stack.modifiers.new("bevel", 'BEVEL'); bv.width = 0.01; bv.segments = 2
+upd(); mw = stack.matrix_world.copy(); stack.parent = LIFT; stack.matrix_world = mw; upd()
+REP["chimney_stack_bb"] = [list(STK_LO), list(STK_HI)]
+chim_e = make_pivot("PV_Chimney", CHIM + [stack], V(((cl.x + ch.x) / 2, (cl.y + ch.y) / 2, cl.z)))
+pipe_top = wbb([OB["Mira_Chimney_CurlPipe"]])[1]
+tip_ch = V(((cl.x + ch.x) / 2, (cl.y + ch.y) / 2, ch.z))
+z_off = z_at_ndc_y(tip_ch.x, tip_ch.y, 1.04) + 1.4 - cl.z    # whole chimney above the top edge
+D = 12
+for o in CHIM + [stack]: key_hide(o, L_CHIM - D - 1)
+keys(chim_e, "location", 2, [(L_CHIM - D - 1, cl.z + z_off, 'CUBIC', 'EASE_IN_OUT'), (L_CHIM - 3, cl.z + 0.25, 'QUAD', 'EASE_IN'), (L_CHIM, cl.z, 'SINE', 'EASE_OUT'),
+                             (L_CHIM + 2, cl.z + 0.04, 'SINE', 'EASE_IN'), (L_CHIM + 4, cl.z, 'CONSTANT')])
+tw(L_CHIM - D - 1, tip_ch + V((0, 0, z_off)), 2.0); tw(L_CHIM - 3, tip_ch + V((0, 0, 0.25)), 2.0); tw(L_CHIM, tip_ch, 2.0)
+tw(L_CHIM + 4, tip_ch + V((0, 0, 0.5)), 6.0)
+HITS.append((L_CHIM, "chimney lands"))
+
+# ------------------------------------------------------------------ roof: r technique
+R_START = L_CHIM + 7          # roof begins (r = 0)
+RCUT = cutter("B_RoofCut", (-6, 0, zcut(0) - 12), (6, 13, zcut(0)))
+for o in ROOF_CUT_OBJS:
+    m = o.modifiers.new("r_cut", 'BOOLEAN'); m.operation = 'INTERSECT'; m.object = RCUT; m.solver = 'EXACT'
+    key_hide(o, R_START)
+RKEYS = []   # (frame, r)
+def set_r(f, r):
+    RKEYS.append((f, r))
+    RCUT.location.z = zcut(r) - 6.0; RCUT.keyframe_insert("location", index=2, frame=f)
+set_r(S0, 0.0)
+eave = [OB["Mira_EaveBoard_+1"], OB["Mira_EaveBoard_-1"]]
+for o in eave:
+    o.animation_data_clear(); key_hide(o, R_START - 4)
+    keys(o, "delta_location", 2, [(R_START - 4, 0.30, 'QUAD', 'EASE_IN'), (R_START, 0.0, 'SINE', 'EASE_OUT'), (R_START + 2, 0.02, 'SINE', 'EASE_IN'), (R_START + 4, 0.0, 'CONSTANT')])
+HITS.append((R_START, "eave boards land (roof r=0)"))
+tw(R_START, (-1.0, 3.19, 2.56), 2.5); tw(R_START + 3, (-1.0, 3.19, 3.0), 5.0)
+RT = 0.4
+nr = max(len([r for r in TROWS["Front"] if r["h"] <= RT + 1e-6]), len([r for r in TROWS["Back"] if r["h"] <= RT + 1e-6]))
+REP["rows_to_r04"] = nr
+# landing frames: start R_START+6, gaps shrinking, last landing <= 360
+gaps = []; g = 6.0
+for i in range(max(nr - 1, 0)): gaps.append(g); g = max(4.0, g - 0.5)
+span = sum(gaps); scale = min(1.0, (360 - (R_START + 6)) / span) if span else 1.0
+Ls = [R_START + 6]
+for gp in gaps: Ls.append(Ls[-1] + max(4, round(gp * scale)))
+REP["roof_row_landings"] = Ls
+tip_xs = [1.6, -1.4, 0.4, -2.4, 2.4, -0.6, 1.2, -1.9, 0.0, 2.0, -1.0]
+L_last_row = Ls[-1] if Ls else R_START
+for i in range(nr):
+    Li = Ls[i]
+    hmax = 0
+    for side in ("Front", "Back"):
+        if i < len(TROWS[side]) and TROWS[side][i]["h"] <= RT + 1e-6:
+            rr = TROWS[side][i]; hmax = max(hmax, rr["h"])
+            drop(rr["obj"], Li, 0.35, 3, None, bounce=0.02)
+    set_r(Li, min(hmax, RT))
+    fr_i = TROWS["Front"][i]
+    tip = V((tip_xs[i % len(tip_xs)], fr_i["cen"].y, fr_i["cen"].z + 0.08))
+    tw(Li - 1, tip + V((0, 0, 0.30)), 2.5); tw(Li, tip, 2.5); tw(Li + 2, tip + V((0, 0, 0.25)), 4.0)
+    HITS.append((Li, f"roof tile row {i+1} lands (r={min(hmax, RT):.3f})"))
+set_r(L_last_row, RT)    # r=0.4 exactly from the last row on (no further tile row has h<=0.4)
+for fc in RCUT.animation_data.action.fcurves:
+    for k in fc.keyframe_points: k.interpolation = 'CONSTANT'
+# ------------------------------------------------------------------ setback: top front row slides, caught, put back
+top = TROWS["Front"][nr - 1]["obj"]
+SL0, SL_CATCH, SL_BACK = max(L_last_row + 6, 362), 380, 402
+slide = SLOPE_DOWN * 0.55 + NORMAL_OUT * 0.045
+def dl(o, f, vec, interp='BEZIER', easing=None):
+    for i in range(3):
+        o.delta_location[i] = vec[i]; o.keyframe_insert("delta_location", index=i, frame=f)
+    fcs = [o.animation_data.action.fcurves.find("delta_location", index=i) for i in range(3)]
+    for fc in fcs:
+        for k in fc.keyframe_points:
+            if abs(k.co[0] - f) < 1e-3:
+                k.interpolation = interp
+                if easing: k.easing = easing
+dl(top, SL0, V((0, 0, 0)), 'QUAD', 'EASE_IN')
+dl(top, SL0 + 3, NORMAL_OUT * 0.045, 'QUAD', 'EASE_IN')
+dl(top, SL_CATCH, slide, 'SINE', 'EASE_OUT')                 # caught here
+dl(top, SL_CATCH + 3, slide + V((0, 0, 0.012)), 'SINE', 'EASE_IN_OUT')
+dl(top, SL_BACK - 3, NORMAL_OUT * 0.06, 'QUAD', 'EASE_IN')
+dl(top, SL_BACK, V((0, 0, 0)), 'SINE', 'EASE_OUT')
+dl(top, SL_BACK + 2, V((0, 0, 0.015)), 'SINE', 'EASE_IN')
+dl(top, SL_BACK + 4, V((0, 0, 0)), 'CONSTANT')
+# small tilt while it slips
+keys(top, "delta_rotation_euler", 1, [(SL0, 0.0, 'SINE', 'EASE_IN'), (SL_CATCH - 4, math.radians(1.6), 'SINE', 'EASE_IN_OUT'), (SL_CATCH + 2, math.radians(-0.8), 'SINE', 'EASE_IN_OUT'),
+                                       (SL_BACK, 0.0, 'CONSTANT')])
+HITS.append((SL0, "setback: top tile row starts slipping"))
+HITS.append((SL_CATCH, "tweezers catch the slipping row"))
+HITS.append((SL_BACK, "row clicks back into place"))
+tc = TROWS["Front"][nr - 1]["cen"]; tipc = V((0.2, tc.y, tc.z + 0.08))
+tw(SL0 + 2, tipc + V((0.6, 0, 1.6)), 6.0)
+tw(SL_CATCH - 4, tipc + slide + V((0, 0, 0.30)), 7.0)
+tw(SL_CATCH, tipc + slide, 2.0)
+tw(SL_BACK - 3, tipc + NORMAL_OUT * 0.06, 2.0)
+tw(SL_BACK, tipc, 2.0)
+tw(SL_BACK + 3, tipc + V((0, 0, 0.35)), 6.0)
+p_exit = V((0.6, tc.y, 0)); p_exit.z = z_at_ndc_y(p_exit.x, p_exit.y, 1.03)
+tw(S1, p_exit, 4.0)
+REP["tweezer_exit_tip_419"] = list(p_exit)
+
+# ------------------------------------------------------------------ tweezers (common spec)
+def hex_lin(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+TM = bpy.data.materials.new("Tweezers_Pink"); TM.use_nodes = True
+pb = next(n for n in TM.node_tree.nodes if n.bl_idname == 'ShaderNodeBsdfPrincipled')
+pb.inputs["Base Color"].default_value = hex_lin("FF8FB3") + [1.0]
+pb.inputs["Metallic"].default_value = 0.3; pb.inputs["Roughness"].default_value = 0.25
+def arm(name, side):
+    # side=+1 right arm, -1 left; inner edge at x=0 (closed), top at z=0, tip at z=-1.2
+    W0, W1, T, LEN = 0.06, 0.015, 0.03, 1.2
+    vs = []
+    for z, w in ((0.0, W0), (-LEN, W1)):
+        for x in (0.0, side * w):
+            for y in (-T / 2, T / 2): vs.append((x, y, z))
+    fs = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    me = bpy.data.meshes.from_pydata if False else None
+    me = bpy.data.meshes.new(name); me.from_pydata(vs, [], fs); me.update()
+    bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free()
+    me.materials.append(TM)
+    o = OB.new(name, me); sc.collection.objects.link(o)
+    b = o.modifiers.new("bevel", 'BEVEL'); b.width = 0.004; b.segments = 2; b.limit_method = 'ANGLE'
+    return o
+TWR = OB.new("TWEEZERS", None); sc.collection.objects.link(TWR)
+A1 = arm("Tweezers_ArmR", +1); A2 = arm("Tweezers_ArmL", -1)
+# joint block at the top end
+me = bpy.data.meshes.new("Tweezers_Joint"); bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0); bm.to_mesh(me); bm.free(); me.materials.append(TM)
+J = OB.new("Tweezers_Joint", me); sc.collection.objects.link(J); J.scale = (0.12, 0.03, 0.04); J.location = (0, 0, -0.02)
+bj = J.modifiers.new("bevel", 'BEVEL'); bj.width = 0.006; bj.segments = 2
+for o in (A1, A2, J): o.parent = TWR
+TWR.rotation_euler = (0, 0, CAM.rotation_euler.z)     # opening plane faces the camera
+TW.sort(key=lambda t: t[0])
+# collapse keys closer than 1 frame (keep the later)
+TWK = []
+for t in TW:
+    if TWK and t[0] - TWK[-1][0] < 1: TWK[-1] = t
+    else: TWK.append(t)
+for f, p, ang in TWK:
+    TWR.location = p + V((0, 0, 1.2)); TWR.keyframe_insert("location", frame=f)
+    A1.rotation_euler = (0, -math.radians(ang / 2), 0); A1.keyframe_insert("rotation_euler", index=1, frame=f)
+    A2.rotation_euler = (0, math.radians(ang / 2), 0); A2.keyframe_insert("rotation_euler", index=1, frame=f)
+for o in (TWR, A1, A2):
+    for fc in o.animation_data.action.fcurves:
+        for k in fc.keyframe_points: k.interpolation = 'BEZIER'; k.handle_left_type = k.handle_right_type = 'AUTO_CLAMPED'
+REP["tweezer_keys"] = [(f, [round(x, 3) for x in p], ang) for f, p, ang in TWK]
+
+# ------------------------------------------------------------------ render settings (as render_hq.py, plus animation)
+sc.render.engine = 'CYCLES'
+sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1080, 1920, PCT
+sc.render.fps = 30; sc.render.fps_base = 1.0
+sc.cycles.samples = SPP
+sc.cycles.use_adaptive_sampling = True; sc.cycles.adaptive_threshold = 0.01
+sc.cycles.use_denoising = True; sc.cycles.denoiser = 'OPENIMAGEDENOISE'
+sc.cycles.device = 'CPU'
+sc.render.film_transparent = False
+sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = 0.5
+sc.render.image_settings.file_format = 'PNG'
+sc.render.use_persistent_data = True
+sc.frame_start, sc.frame_end = S0, S1
+
+HITS.sort()
+with open(os.path.join(OUT, "hits.csv"), "w") as fh:
+    fh.write("frame,event\n")
+    for f, t in HITS: fh.write(f"{f},{t}\n")
+REP["r_keys"] = RKEYS; REP["Z0"] = Z0; REP["Z1"] = Z1
+REP["schedule"] = dict(found=L_FOUND, floor=L_FLOOR, rows=L_ROWS, cap=L_CAP, door=L_DOOR, chimney=L_CHIM, roof_start=R_START,
+                       roof_rows=Ls, setback=[SL0, SL_CATCH, SL_BACK])
+# end-state checks at 419
+sc.frame_set(S1)
+REP["end_ndc_tip"] = list(ndc(TWR.matrix_world.translation - V((0, 0, 1.2))))
+REP["end_rcut_top"] = RCUT.location.z + 6.0
+REP["end_hidden_roof_rows"] = {s: [i for i, r in enumerate(v) if r["obj"].hide_render] for s, v in TROWS.items()}
+json.dump(REP, open(os.path.join(OUT, "shotb_report.json"), "w"), indent=1, default=str)
+print("SETUP_DONE", json.dumps(REP["schedule"]), "rows", REP["tile_rows"])
+
+if DO_RENDER:
+    import time
+    for f in range(F0, F1 + 1, STEP):
+        sc.frame_set(f)
+        sc.render.filepath = os.path.join(OUT, "frame_%04d.png" % f)
+        t = time.time(); bpy.ops.render.render(write_still=True)
+        print("FRAME_DONE", f, round(time.time() - t, 1), flush=True)
