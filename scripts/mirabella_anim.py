@@ -604,6 +604,27 @@ HITS_A2.append((L_SIGN, "Mirabella sign lands"))
 HITS_A2.append((L_SIGN + 6, "sign small bounce settles"))
 twA2_root, twA2_m = make_tweezers("A2", TWA2)
 tw_mesh_hide(twA2_m, 420, 100000)
+def follow_bow(root, f0, f1):
+    """tweezers root follows the carried bow exactly (per-frame keys) for f0..f1, so the grip never drifts."""
+    ad = bowp.animation_data.action
+    def ev(path, i, f, dflt):
+        fc = ad.fcurves.find(path, index=i)
+        return fc.evaluate(f) if fc else dflt
+    rf = [root.animation_data.action.fcurves.find("location", index=i) for i in range(3)]
+    for fc in rf:
+        for k in [k for k in fc.keyframe_points if f0 - 1e-3 < k.co[0] < f1 + 1e-3][::-1]:
+            fc.keyframe_points.remove(k)
+    for f in range(f0, f1 + 1):
+        sz = ev("scale", 2, f, 1.0)
+        p = V((ev("location", 0, f, bowp.location.x), ev("location", 1, f, bowp.location.y), ev("location", 2, f, bowp.location.z)))
+        tip = p + V((KNOT_TOP.x, KNOT_TOP.y, KNOT_TOP.z * sz))
+        for i in range(3):
+            k = rf[i].keyframe_points.insert(f, (tip + V((0, 0, 1.2)))[i])
+            k.interpolation = 'LINEAR' if f < f1 else 'BEZIER'
+            if f == f1: k.handle_left_type = k.handle_right_type = 'AUTO_CLAMPED'
+    for fc in rf: fc.update()
+follow_bow(twA1_root, 58, 149)
+follow_bow(twA2_root, 578, 620)
 HITS += HITS_A1 + HITS_A2
 REP["A2_schedule"] = dict(rows=LsA2, ridge=L_RIDGE, bow=L_BOW, sign=L_SIGN)
 
