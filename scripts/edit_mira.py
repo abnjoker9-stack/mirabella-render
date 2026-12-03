@@ -345,6 +345,9 @@ upd()
 body_bvh = bvh(legs + [by["Mira_Char_Top"]])
 oe = sk.evaluated_get(dg()); me = oe.to_mesh(); mw = sk.matrix_world
 P0 = [mw @ v.co for v in me.vertices]; oe.to_mesh_clear()
+REPORT["skirt_P0_bb"] = [[min(v[i] for v in P0) for i in range(3)], [max(v[i] for v in P0) for i in range(3)]]
+REPORT["skirt_rest_bb"] = [[min(v.co[i] for v in sme.vertices) for i in range(3)], [max(v.co[i] for v in sme.vertices) for i in range(3)]]
+REPORT["sk_mw"] = [list(r) for r in sk.matrix_world]
 P1 = []
 for i, p in enumerate(P0):
     r, fr = LAPW[i]; lap = ss(0.1, 0.9, r) * (fr ** 0.8)
@@ -378,6 +381,7 @@ for it in range(2):
             rad = V((P2[i].x - hip.x, P2[i].y - hip.y, 0))
             if rad.length > 1e-4: P2[i] = P2[i] + rad.normalized() * dz * 0.6
             P2[i].z = sz + 0.006
+REPORT["skirt_P2_bb"] = [[min(v[i] for v in P2) for i in range(3)], [max(v[i] for v in P2) for i in range(3)]]
 inv = sk.matrix_world.inverted()
 sk.modifiers.clear(); sk.vertex_groups.clear()
 for i, v in enumerate(sme.vertices): v.co = inv @ P2[i]
