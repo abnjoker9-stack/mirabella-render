@@ -1,0 +1,75 @@
+name: Render final (strips)
+on:
+  workflow_dispatch:
+    inputs:
+      views:
+        default: '["Front34","Interior","LivingClose","Front","Back","Left","Right","Aerial","Top"]'
+      parts:
+        description: JSON list of strip indices (must match nparts)
+        default: '[0,1]'
+      nparts:
+        default: '2'
+      samples:
+        default: '256'
+      lawn:
+        default: '1.0'
+      overlap:
+        default: '32'
+      tag:
+        default: 'v2'
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        view: ${{ fromJSON(inputs.views) }}
+        part: ${{ fromJSON(inputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: blender-4.3.2-linux-x64
+          key: blender-4.3.2-only
+      - name: Install Blender 4.3.2
+        run: |
+          [ -d blender-4.3.2-linux-x64 ] || { wget -q https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz && tar -xf blender-4.3.2-linux-x64.tar.xz && rm blender-4.3.2-linux-x64.tar.xz; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6
+      - name: Get the scene from the release
+        run: |
+          mkdir -p scene out
+          B=https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+          curl -fsSL -o scene/mirabella_house_plot_v2.blend $B/mirabella_house_plot_v2.blend
+          curl -fsSL -o scene/render_hq.py $B/render_hq.py
+          ls -la scene
+      - name: Render strip
+        run: |
+          ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot_v2.blend --python scripts/strip.py -- scene/render_hq.py ${{ matrix.view }} $PWD/out/${{ matrix.view }}__p${{ matrix.part }}.png ${{ inputs.samples }} ${{ inputs.lawn }} ${{ matrix.part }} ${{ inputs.nparts }} ${{ inputs.overlap }} 2>&1 | grep -vE "^Fra:" | tail -25
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strip_${{ matrix.view }}__p${{ matrix.part }}
+          path: out/*.png
+  stitch:
+    needs: render
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: strip_*
+          path: strips
+      - name: Stitch
+        run: |
+          pip install -q numpy pillow
+          python3 scripts/stitch.py strips final ${{ inputs.nparts }} ${{ inputs.overlap }}
+          ls -la final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final_png
+          path: final/*.png
