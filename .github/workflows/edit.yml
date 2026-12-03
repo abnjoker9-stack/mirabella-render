@@ -1,0 +1,97 @@
+name: Edit and test
+on:
+  workflow_dispatch:
+    inputs:
+      views:
+        description: JSON list of views to test-render
+        default: '["Front34","Interior","LivingClose","Front","Back","Left","Right","Aerial","Top"]'
+      samples:
+        default: '4'
+      lawn:
+        default: '0.2'
+      pct:
+        default: '50'
+      edit:
+        description: run edit script (1) or use original blend (0)
+        default: '1'
+      publish:
+        description: publish v2 blend as release asset (1/0)
+        default: '0'
+permissions:
+  contents: write
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Blender and package
+        uses: actions/cache@v4
+        with:
+          path: |
+            blender-4.3.2-linux-x64
+            pkg.zip
+          key: blender-4.3.2-pkg-v1
+      - name: Install Blender 4.3.2 and get package
+        run: |
+          [ -d blender-4.3.2-linux-x64 ] || { wget -q https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz && tar -xf blender-4.3.2-linux-x64.tar.xz && rm blender-4.3.2-linux-x64.tar.xz; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6
+          [ -f pkg.zip ] || curl -sL -o pkg.zip "https://huggingface.co/datasets/sawtopia/mirabella-house/resolve/main/mirabella_house_package_v1.zip"
+          mkdir -p scene out && unzip -q -o pkg.zip -d scene && ls -la scene scene/* | head -50
+      - name: Inspect
+        run: ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot.blend --python scripts/inspect_scene.py -- out/inspect.json scene/style_reference/saw_soft_v2b.blend 2>&1 | tail -40
+      - name: Edit
+        if: inputs.edit == '1'
+        run: ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot.blend --python scripts/edit_mira.py -- scene out/mirabella_house_plot_v2.blend 2>&1 | grep -vE "^Fra:|^Read" | tail -150
+      - name: Use original
+        if: inputs.edit != '1'
+        run: cp scene/mirabella_house_plot.blend out/mirabella_house_plot_v2.blend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blend
+          path: out/mirabella_house_plot_v2.blend
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: info
+          path: out/*.json
+      - name: Publish release
+        if: inputs.publish == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete v2 -y --cleanup-tag || true
+          gh release create v2 out/mirabella_house_plot_v2.blend scripts/render_hq.py --title "Mirabella house v2" --notes "Edited scene and renderer"
+  test:
+    needs: edit
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        view: ${{ fromJSON(inputs.views) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            blender-4.3.2-linux-x64
+            pkg.zip
+          key: blender-4.3.2-pkg-v1
+      - name: Install
+        run: |
+          [ -d blender-4.3.2-linux-x64 ] || { wget -q https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz && tar -xf blender-4.3.2-linux-x64.tar.xz; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6
+      - uses: actions/download-artifact@v4
+        with:
+          name: blend
+          path: scene
+      - name: Render
+        run: |
+          mkdir -p out
+          N=$(echo "${{ matrix.view }}" | tr -c 'A-Za-z0-9_\n' '_')
+          ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot_v2.blend --python scripts/rt.py -- "${{ matrix.view }}" $PWD/out/t_$N.png ${{ inputs.samples }} ${{ inputs.lawn }} ${{ inputs.pct }} 2>&1 | grep -vE "^Fra:" | tail -30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t_${{ strategy.job-index }}
+          path: out/*.png
