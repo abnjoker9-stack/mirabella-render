@@ -17,6 +17,9 @@ on:
       publish:
         description: publish v2 blend as release asset (1/0)
         default: '0'
+      params:
+        description: JSON parameter overrides for the edit script
+        default: '{}'
 permissions:
   contents: write
 jobs:
@@ -44,6 +47,8 @@ jobs:
         run: ./blender-4.3.2-linux-x64/blender -b scene/style_reference/saw_soft_v2b.blend --python scripts/inspect_saw.py -- out/saw.json 2>&1 | tail -5
       - name: Edit
         if: inputs.edit == '1'
+        env:
+          MIRA_PARAMS: ${{ inputs.params }}
         run: ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot.blend --python scripts/edit_mira.py -- scene out/mirabella_house_plot_v2.blend 2>&1 | grep -vE "^Fra:|^Read" | tail -150
       - name: Use original
         if: inputs.edit != '1'
@@ -56,7 +61,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: info
-          path: out/*.json
+          path: |
+            out/*.json
       - name: Publish release
         if: inputs.publish == '1'
         env:
