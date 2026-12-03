@@ -1,0 +1,111 @@
+name: Exterior v3 render
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        default: '0'
+      end:
+        default: '659'
+      step:
+        default: '1'
+      chunks:
+        description: JSON list of chunk indices
+        default: '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]'
+      nchunks:
+        default: '20'
+      pct:
+        default: '100'
+      samples:
+        default: '64'
+      render:
+        default: '1'
+      publish:
+        default: '0'
+      tag:
+        default: 'exterior-v3'
+      script:
+        default: 'mirabella_anim_v3.py'
+      title:
+        default: 'Exterior v3 (frames 0-659)'
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: ${{ fromJSON(inputs.chunks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: blender-4.3.2-linux-x64
+          key: blender-4.3.2-only
+      - name: Install Blender 4.3.2
+        run: |
+          [ -d blender-4.3.2-linux-x64 ] || { wget -q https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz && tar -xf blender-4.3.2-linux-x64.tar.xz && rm blender-4.3.2-linux-x64.tar.xz; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6
+      - name: Get the scene
+        run: |
+          mkdir -p scene out
+          curl -fsSL -o scene/mirabella_house_plot_v2.blend https://github.com/${{ github.repository }}/releases/download/v2/mirabella_house_plot_v2.blend
+      - name: Render
+        run: |
+          R=$(python3 -c "
+          fr=list(range(${{ inputs.start }},${{ inputs.end }}+1,${{ inputs.step }})); n=${{ inputs.nchunks }}; i=${{ matrix.chunk }}
+          lo=round(len(fr)*i/n); hi=round(len(fr)*(i+1)/n)
+          print(f'{fr[lo]} {fr[hi-1]}' if hi>lo else 'none')")
+          echo "range $R"
+          if [ "$R" != "none" ]; then
+            ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot_v2.blend --python scripts/${{ inputs.script }} -- $PWD/out $R ${{ inputs.step }} ${{ inputs.pct }} ${{ inputs.samples }} ${{ inputs.render }} 2>&1 | grep -vE "^Fra:|^Read|Sample [0-9]" | tail -60
+          fi
+          ls out | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames_${{ matrix.chunk }}
+          path: out/
+  gather:
+    needs: render
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames_*
+          path: parts
+      - name: Collect and encode
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg zip
+          mkdir -p shotB
+          find parts -name 'frame_*.png' -exec cp {} shotB/ \;
+          cp "$(find parts -name hits_v3.csv | head -1)" hits_v3.csv
+          cp "$(find parts -name anim_v3_report.json | head -1)" anim_v3_report.json || true
+          ls shotB | wc -l
+          FPS=$(( 30 / ${{ inputs.step }} ))
+          if [ "${{ inputs.step }}" = "1" ]; then
+            ffmpeg -y -loglevel error -framerate 30 -start_number ${{ inputs.start }} -i shotB/frame_%04d.png -c:v libx264 -preset slow -crf 14 -pix_fmt yuv420p shotB_preview.mp4
+          else
+            ffmpeg -y -loglevel error -framerate $FPS -pattern_type glob -i 'shotB/frame_*.png' -c:v libx264 -preset slow -crf 14 -pix_fmt yuv420p shotB_preview.mp4
+          fi
+          ls -la shotB_preview.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: |
+            shotB_preview.mp4
+            hits_v3.csv
+            anim_v3_report.json
+      - name: Publish release
+        if: inputs.publish == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd shotB
+          A=$(ls frame_*.png | head -n $(( $(ls frame_*.png | wc -l) / 2 )))
+          B=$(ls frame_*.png | tail -n +$(( $(ls frame_*.png | wc -l) / 2 + 1 )))
+          zip -q -0 ../frames_part1.zip $A && zip -q -0 ../frames_part2.zip $B && cd ..
+          mv shotB_preview.mp4 preview_${{ inputs.tag }}.mp4
+          gh release create ${{ inputs.tag }} frames_part1.zip frames_part2.zip preview_${{ inputs.tag }}.mp4 hits_v3.csv --repo ${{ github.repository }} --title "${{ inputs.title }}" --notes "${{ inputs.title }} of the Mirabella Short: 1080x1920, 30 fps, Cycles 64 spp, OIDN, motion blur 0.5. Moving camera, pink tweezers carry and place every piece. Frames are named by absolute frame number and split into two zips. hits_v3.csv lists landing/click frames for sound sync."
