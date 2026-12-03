@@ -311,12 +311,12 @@ def pose(z0):
     for sd, sx in (("L", 1), ("R", -1)):
         ua, fa, hd_ = PB[f"upper_arm.{sd}"], PB[f"forearm.{sd}"], PB[f"hand.{sd}"]
         L1 = rig.data.bones[f"upper_arm.{sd}"].length; L2 = rig.data.bones[f"forearm.{sd}"].length
-        wt = V(prm(f"wrist_{sd}", (0.215, -0.20, 0.99) if sd == "L" else (-0.078, -0.19, 0.95)))
+        wt = V(prm(f"wrist_{sd}", (0.21, -0.18, 1.0) if sd == "L" else (-0.075, -0.175, 0.965)))
         upd(); s_ = ua.head.copy()
         el, w2 = ik2(s_, wt, L1, L2, prm(f"pole_{sd}", (sx * 1.0, 0.5, -1.0)))
         aim(ua, el - s_); upd(); aim(fa, w2 - fa.head); upd()
-        aim(hd_, V(prm(f"hand_{sd}", (-0.15, -0.95, -0.1) if sd == "L" else (0.10, -0.95, -0.1))))
-        twist(hd_, math.radians(prm(f"hand_twist_{sd}", 0)))
+        aim(hd_, V(prm(f"hand_{sd}", (-0.35, -0.93, -0.1) if sd == "L" else (0.35, -0.93, -0.1))))
+        twist(hd_, math.radians(prm(f"hand_twist_{sd}", 60 if sd == "L" else -60)))
     upd()
 
 legs = [by["Mira_Char_Leg_L"], by["Mira_Char_Leg_R"]]
