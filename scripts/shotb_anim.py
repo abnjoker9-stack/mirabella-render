@@ -345,6 +345,9 @@ for i in range(nr):
     tip = V((tip_xs[i % len(tip_xs)], fr_i["cen"].y, fr_i["cen"].z + 0.08))
     tw(Li - 1, tip + V((0, 0, 0.30)), 2.5); tw(Li, tip, 2.5); tw(Li + 2, tip + V((0, 0, 0.25)), 4.0)
     HITS.append((Li, f"roof tile row {i+1} lands (r={min(hmax, RT):.3f})"))
+for side in ("Front", "Back"):
+    for rr in TROWS[side]:
+        if rr["h"] > RT + 1e-6: always_hide(rr["obj"])     # rows above r=0.4 never appear in shot B
 set_r(L_last_row, RT)    # r=0.4 exactly from the last row on (no further tile row has h<=0.4)
 for fc in RCUT.animation_data.action.fcurves:
     for k in fc.keyframe_points: k.interpolation = 'CONSTANT'
