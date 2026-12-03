@@ -1,4 +1,4 @@
-name: Shot B render
+name: Exterior shot render
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +23,10 @@ on:
         default: '0'
       tag:
         default: 'shotB-v1'
+      script:
+        default: 'shotb_anim.py'
+      title:
+        default: 'Shot B (frames 150-419)'
 permissions:
   contents: write
 jobs:
@@ -56,7 +60,7 @@ jobs:
           print(f'{fr[lo]} {fr[hi-1]}' if hi>lo else 'none')")
           echo "range $R"
           if [ "$R" != "none" ]; then
-            ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot_v2.blend --python scripts/shotb_anim.py -- $PWD/out $R ${{ inputs.step }} ${{ inputs.pct }} ${{ inputs.samples }} ${{ inputs.render }} 2>&1 | grep -vE "^Fra:|^Read|Sample [0-9]" | tail -60
+            ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot_v2.blend --python scripts/${{ inputs.script }} -- $PWD/out $R ${{ inputs.step }} ${{ inputs.pct }} ${{ inputs.samples }} ${{ inputs.render }} 2>&1 | grep -vE "^Fra:|^Read|Sample [0-9]" | tail -60
           fi
           ls out | head -50
       - uses: actions/upload-artifact@v4
@@ -97,5 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd shotB && zip -q -0 ../shotB_frames_0150-0419.zip frame_*.png && cd ..
-          gh release create ${{ inputs.tag }} shotB_frames_0150-0419.zip shotB_preview.mp4 hits.csv --repo ${{ github.repository }} --title "Shot B (frames 150-419)" --notes "Shot B of the Mirabella Short: frames 150-419 (5-14 s), 1080x1920, 30 fps, Cycles 64 spp, OIDN, motion blur 0.5, camera Front34. Frames are named by absolute frame number. hits.csv lists landing/click frames for sound sync."
+          Z=frames_$(printf %04d ${{ inputs.start }})-$(printf %04d ${{ inputs.end }}).zip
+          cd shotB && zip -q -0 ../$Z frame_*.png && cd ..
+          mv shotB_preview.mp4 preview_${{ inputs.tag }}.mp4
+          gh release create ${{ inputs.tag }} $Z preview_${{ inputs.tag }}.mp4 hits.csv --repo ${{ github.repository }} --title "${{ inputs.title }}" --notes "${{ inputs.title }} of the Mirabella Short: 1080x1920, 30 fps, Cycles 64 spp, OIDN, motion blur 0.5, static camera Front34. Frames are named by absolute frame number. hits.csv lists landing/click frames for sound sync."
