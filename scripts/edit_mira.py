@@ -231,7 +231,7 @@ NV = NP * SUB
 bm = bmesh.new(); rows = []
 for r in range(R_ + 1):
     t = r / R_
-    z = 0.958 - t * prm("skirt_len", 0.30)
+    z = 0.958 - t * prm("skirt_len", 0.36)
     A = 0.126 + t * 0.080; B = 0.090 + t * 0.064
     row = []
     for k in range(NV):
@@ -251,7 +251,7 @@ gH = sk.vertex_groups.new(name="hips"); gL = sk.vertex_groups.new(name="thigh.L"
 def ss(e0, e1, x): x = max(0, min(1, (x - e0) / (e1 - e0))); return x * x * (3 - 2 * x)
 LAPW = []
 for v in sme.vertices:
-    r = round((0.958 - v.co.z) / prm("skirt_len", 0.30) * R_) / R_
+    r = round((0.958 - v.co.z) / prm("skirt_len", 0.36) * R_) / R_
     th = math.atan2(v.co.x, -(v.co.y - 0.012)); fr = max(0.0, math.cos(th))
     w = ss(0.05, 0.75, r) * (fr ** 0.6)
     (gL if v.co.x >= 0 else gR).add([v.index], w, 'REPLACE'); gH.add([v.index], 1 - w, 'REPLACE')
@@ -311,11 +311,11 @@ def pose(z0):
     for sd, sx in (("L", 1), ("R", -1)):
         ua, fa, hd_ = PB[f"upper_arm.{sd}"], PB[f"forearm.{sd}"], PB[f"hand.{sd}"]
         L1 = rig.data.bones[f"upper_arm.{sd}"].length; L2 = rig.data.bones[f"forearm.{sd}"].length
-        wt = V(prm(f"wrist_{sd}", (0.175, -0.20, 0.99) if sd == "L" else (-0.06, -0.19, 0.95)))
+        wt = V(prm(f"wrist_{sd}", (0.215, -0.20, 0.99) if sd == "L" else (-0.078, -0.19, 0.95)))
         upd(); s_ = ua.head.copy()
         el, w2 = ik2(s_, wt, L1, L2, prm(f"pole_{sd}", (sx * 1.0, 0.5, -1.0)))
         aim(ua, el - s_); upd(); aim(fa, w2 - fa.head); upd()
-        aim(hd_, V(prm(f"hand_{sd}", (-0.2, -0.95, -0.1) if sd == "L" else (0.25, -0.95, -0.1))))
+        aim(hd_, V(prm(f"hand_{sd}", (-0.15, -0.95, -0.1) if sd == "L" else (0.10, -0.95, -0.1))))
         twist(hd_, math.radians(prm(f"hand_twist_{sd}", 0)))
     upd()
 
@@ -326,7 +326,7 @@ def seat_z_at(x, y):
     h = seat_bvh.ray_cast(V((x, y, 2.0)), V((0, 0, -1)))
     return h[0].z if h[0] else None
 z0 = 0.0
-for it in range(4):
+for it in range(8):
     pose(z0)
     # lowest point of the legs (buttocks / thighs) over the seat cushion
     low = 9
@@ -369,7 +369,7 @@ for i, p in enumerate(P0):
     loc, n, _ins = nearest_out(p)
     if loc is not None and lap > 0:
         tgt = loc + n * prm("skirt_off", 0.014)
-        if n.z > -0.2: q = p.lerp(tgt, lap * prm("lap_pull", 0.85))
+        if n.z > -0.2: q = p.lerp(tgt, lap * prm("lap_pull", 1.0))
     P1.append(q)
 # smooth the displacement field a few times (rows/cols neighbours)
 def nb(i):
@@ -426,7 +426,7 @@ def place_cat(root, target_bottom_center, yaw_world_deg, height):
     return lo2, hi2
 cw = bpy.data.objects["Mira_CatWhite_ROOT"]; cg = bpy.data.objects["Mira_CatGrey_ROOT"]
 # root local frame: cat faces root-local -Y (built that way); world yaw +90 => faces +X (same as Mirabella)
-cat_l = rig.matrix_world @ V(prm("cat_w_pos", (0.06, -0.205, 0.0)))
+cat_l = rig.matrix_world @ V(prm("cat_w_pos", (0.085, -0.205, 0.0)))
 lap_z = None
 lo_c, hi_c = place_cat(cw, (cat_l.x, cat_l.y, 1.0), 90 + prm("cat_w_yaw", -12), prm("cat_w_h", 0.28))
 # rest it on her thighs: drop until it touches the legs, then lift 4 mm
@@ -447,10 +447,10 @@ REPORT["cat_g_bb"] = [lo_g, hi_g]; REPORT["cat_g_seat"] = sz
 
 # ---------------------------------------------------------------- 7. strawberries: clearly red, small leaf caps
 st = bpy.data.materials["Mira_Strawberry"]; b = principled(st)
-b.inputs['Base Color'].default_value = (0.70, 0.006, 0.022, 1); b.inputs['Roughness'].default_value = 0.38
+b.inputs['Base Color'].default_value = (0.56, 0.002, 0.014, 1); b.inputs['Roughness'].default_value = 0.38
 for o in bpy.data.objects:
     if o.name.startswith(("Mira_Strawberry", "Mira_Poster_Strawberry")) and o.name.endswith("_Leaves"):
-        o.scale = (o.scale[0] * prm("leaf_s", 0.38), o.scale[1] * prm("leaf_s", 0.38), o.scale[2] * 0.8)
+        o.scale = (o.scale[0] * prm("leaf_s", 0.28), o.scale[1] * prm("leaf_s", 0.28), o.scale[2] * 0.8)
 
 # ---------------------------------------------------------------- 8. fill the cut lawn in front of the door
 lawn = bpy.data.objects["Mira_Preview_Lawn"]
@@ -500,7 +500,7 @@ REPORT["lawn_fill_faces"] = nf
 # ---------------------------------------------------------------- 9. parent figure to the plot root, LivingClose camera
 mw = rig.matrix_world.copy(); rig.parent = PLOT_ROOT; upd(); rig.matrix_world = mw
 lc = bpy.data.objects["Cam_Mira_LivingClose"]
-LC = prm("lc", [[-0.5, 4.05, 2.45], [-2.30, 5.05, 0.95], 24])
+LC = prm("lc", [[-1.0, 4.15, 2.05], [-2.35, 5.05, 0.92], 26])
 lc.location = V(LC[0]); lc.rotation_euler = (V(LC[1]) - V(LC[0])).to_track_quat('-Z', 'Y').to_euler(); lc.data.lens = LC[2]
 upd()
 
