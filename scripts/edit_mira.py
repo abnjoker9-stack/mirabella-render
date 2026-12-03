@@ -216,8 +216,8 @@ bone_parent(tr, "spine")
 # big pastel satin bow on the back of the head (built from the house's own bow pieces)
 src_bow = [bpy.data.objects[n] for n in ("Mira_MirrorBow_Knot", "Mira_MirrorBow_Loop_+1", "Mira_MirrorBow_Loop_-1")]
 lo, hi = wbb(src_bow); ctr = (V(lo) + V(hi)) / 2; width = hi[0] - lo[0]
-s = prm("bow_w", 0.30) / width
-T = Matrix.Translation(V((0, prm("bow_y", 0.150), prm("bow_z", 1.49)))) @ Matrix.Rotation(math.pi, 4, 'Z') @ Matrix.Rotation(math.radians(prm("bow_tilt", -12)), 4, 'X') @ Matrix.Scale(s, 4) @ Matrix.Translation(-ctr)
+s = prm("bow_w", 0.34) / width
+T = Matrix.Translation(V((0, prm("bow_y", 0.150), prm("bow_z", 1.52)))) @ Matrix.Rotation(math.pi, 4, 'Z') @ Matrix.Rotation(math.radians(prm("bow_tilt", -12)), 4, 'X') @ Matrix.Scale(s, 4) @ Matrix.Translation(-ctr)
 for so in src_bow:
     oe = so.evaluated_get(dg()); me = bpy.data.meshes.new_from_object(oe)
     me.transform(T @ so.matrix_world); me.materials.clear(); me.materials.append(SATIN)
@@ -302,7 +302,7 @@ def pose(z0):
         toe_rest = (rig.data.bones[f"toe.{sd}"].tail_local - rig.data.bones[f"toe.{sd}"].head_local)
         L1 = rig.data.bones[f"thigh.{sd}"].length; L2 = rig.data.bones[f"shin.{sd}"].length
         floor_l = FLOOR - z0
-        ank = V((sx * prm("ankle_x", 0.105), prm("ankle_y", -0.43), floor_l + 0.08 + prm("foot_lift", 0.0)))
+        ank = V((sx * prm("ankle_x", 0.105), prm("ankle_y", -0.43), floor_l + 0.08 + prm("foot_lift", 0.004)))
         upd(); hd = th.head.copy()
         knee, ank2 = ik2(hd, ank, L1, L2, (sx * 0.15, -1, 0.6))
         aim(th, knee - hd); upd(); aim(sh, ank2 - sh.head); upd()
@@ -311,11 +311,11 @@ def pose(z0):
     for sd, sx in (("L", 1), ("R", -1)):
         ua, fa, hd_ = PB[f"upper_arm.{sd}"], PB[f"forearm.{sd}"], PB[f"hand.{sd}"]
         L1 = rig.data.bones[f"upper_arm.{sd}"].length; L2 = rig.data.bones[f"forearm.{sd}"].length
-        wt = V(prm(f"wrist_{sd}", (0.165, -0.215, 0.965) if sd == "L" else (-0.075, -0.205, 0.925)))
+        wt = V(prm(f"wrist_{sd}", (0.175, -0.20, 0.99) if sd == "L" else (-0.06, -0.19, 0.95)))
         upd(); s_ = ua.head.copy()
         el, w2 = ik2(s_, wt, L1, L2, prm(f"pole_{sd}", (sx * 1.0, 0.5, -1.0)))
         aim(ua, el - s_); upd(); aim(fa, w2 - fa.head); upd()
-        aim(hd_, V(prm(f"hand_{sd}", (-0.45, -0.85, -0.15) if sd == "L" else (0.55, -0.80, -0.10))))
+        aim(hd_, V(prm(f"hand_{sd}", (-0.2, -0.95, -0.1) if sd == "L" else (0.25, -0.95, -0.1))))
         twist(hd_, math.radians(prm(f"hand_twist_{sd}", 0)))
     upd()
 
@@ -336,7 +336,7 @@ for it in range(4):
                 sz = seat_z_at(w.x, w.y)
                 if sz is not None: low = min(low, w.z - sz)
     REPORT[f"seat_gap_it{it}"] = round(low, 4)
-    z0 -= low + prm("sink", 0.012)
+    z0 -= low + prm("sink", 0.005)
 pose(z0)
 REPORT["rig_z"] = z0
 
@@ -345,6 +345,20 @@ upd()
 body_bvh = bvh(legs + [by["Mira_Char_Top"]])
 oe = sk.evaluated_get(dg()); me = oe.to_mesh(); mw = sk.matrix_world
 P0 = [mw @ v.co for v in me.vertices]; oe.to_mesh_clear()
+SEGS = [(rig.matrix_world @ PB[b].head, rig.matrix_world @ PB[b].tail) for b in ("thigh.L", "thigh.R", "shin.L", "shin.R", "hips", "spine", "chest")]
+def seg_pt(p):
+    best = None
+    for a_, b_ in SEGS:
+        ab = b_ - a_; t = max(0, min(1, (p - a_).dot(ab) / ab.length_squared)); q = a_ + ab * t
+        if best is None or (p - q).length < (p - best).length: best = q
+    return best
+def nearest_out(p):
+    loc, n, idx, d = body_bvh.find_nearest(p)
+    if loc is None: return None, None, False
+    c = seg_pt(loc); r = loc - c
+    if n.dot(r) < 0: n = -n
+    inside = (p - seg_pt(p)).length < (loc - seg_pt(loc)).length * 0.999 and (p - loc).dot(n) < 0
+    return loc, n, inside
 REPORT["skirt_P0_bb"] = [[min(v[i] for v in P0) for i in range(3)], [max(v[i] for v in P0) for i in range(3)]]
 REPORT["skirt_rest_bb"] = [[min(v.co[i] for v in sme.vertices) for i in range(3)], [max(v.co[i] for v in sme.vertices) for i in range(3)]]
 REPORT["sk_mw"] = [list(r) for r in sk.matrix_world]
@@ -352,7 +366,7 @@ P1 = []
 for i, p in enumerate(P0):
     r, fr = LAPW[i]; lap = ss(0.1, 0.9, r) * (fr ** 0.8)
     q = p.copy()
-    loc, n, idx, d = body_bvh.find_nearest(p)
+    loc, n, _ins = nearest_out(p)
     if loc is not None and lap > 0:
         tgt = loc + n * prm("skirt_off", 0.014)
         if n.z > -0.2: q = p.lerp(tgt, lap * prm("lap_pull", 0.85))
@@ -371,10 +385,10 @@ P2 = [P0[i] + D_[i] for i in range(len(P0))]
 sofa_b = [o for o in bpy.data.objects if o.name.startswith("Mira_SofaB_") and o.type == 'MESH']
 for it in range(2):
     for i, p in enumerate(P2):
-        loc, n, idx, d = body_bvh.find_nearest(p)
-        if loc is not None and (p - loc).dot(n) < 0.008:
+        loc, n, ins = nearest_out(P2[i])
+        if loc is not None and (ins or (P2[i] - loc).dot(n) < 0.008):
             P2[i] = loc + n * 0.010
-        sz = seat_z_at(p.x, p.y)
+        sz = seat_z_at(P2[i].x, P2[i].y)
         if sz is not None and P2[i].z < sz + 0.006:
             dz = sz + 0.006 - P2[i].z
             hip = rig.matrix_world @ PB["hips"].head
@@ -412,7 +426,7 @@ def place_cat(root, target_bottom_center, yaw_world_deg, height):
     return lo2, hi2
 cw = bpy.data.objects["Mira_CatWhite_ROOT"]; cg = bpy.data.objects["Mira_CatGrey_ROOT"]
 # root local frame: cat faces root-local -Y (built that way); world yaw +90 => faces +X (same as Mirabella)
-cat_l = rig.matrix_world @ V(prm("cat_w_pos", (0.055, -0.205, 0.0)))
+cat_l = rig.matrix_world @ V(prm("cat_w_pos", (0.06, -0.205, 0.0)))
 lap_z = None
 lo_c, hi_c = place_cat(cw, (cat_l.x, cat_l.y, 1.0), 90 + prm("cat_w_yaw", -12), prm("cat_w_h", 0.28))
 # rest it on her thighs: drop until it touches the legs, then lift 4 mm
@@ -433,10 +447,10 @@ REPORT["cat_g_bb"] = [lo_g, hi_g]; REPORT["cat_g_seat"] = sz
 
 # ---------------------------------------------------------------- 7. strawberries: clearly red, small leaf caps
 st = bpy.data.materials["Mira_Strawberry"]; b = principled(st)
-b.inputs['Base Color'].default_value = (0.78, 0.012, 0.03, 1); b.inputs['Roughness'].default_value = 0.38
+b.inputs['Base Color'].default_value = (0.70, 0.006, 0.022, 1); b.inputs['Roughness'].default_value = 0.38
 for o in bpy.data.objects:
     if o.name.startswith(("Mira_Strawberry", "Mira_Poster_Strawberry")) and o.name.endswith("_Leaves"):
-        o.scale = (o.scale[0] * prm("leaf_s", 0.5), o.scale[1] * prm("leaf_s", 0.5), o.scale[2] * 0.8)
+        o.scale = (o.scale[0] * prm("leaf_s", 0.38), o.scale[1] * prm("leaf_s", 0.38), o.scale[2] * 0.8)
 
 # ---------------------------------------------------------------- 8. fill the cut lawn in front of the door
 lawn = bpy.data.objects["Mira_Preview_Lawn"]
@@ -446,7 +460,7 @@ step_lo, step_hi = wbb([bpy.data.objects["Mira_Door_Step"]])
 found_lo, found_hi = wbb([bpy.data.objects["Mira_Foundation"]])
 CELL = 0.1
 def blocked(x, y):
-    m = prm("stone_margin", 0.05)
+    m = prm("stone_margin", 0.12)
     for lo, hi in sbb:
         cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2; rx, ry = (hi[0] - lo[0]) / 2 + m, (hi[1] - lo[1]) / 2 + m
         if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1: return True
@@ -486,7 +500,7 @@ REPORT["lawn_fill_faces"] = nf
 # ---------------------------------------------------------------- 9. parent figure to the plot root, LivingClose camera
 mw = rig.matrix_world.copy(); rig.parent = PLOT_ROOT; upd(); rig.matrix_world = mw
 lc = bpy.data.objects["Cam_Mira_LivingClose"]
-LC = prm("lc", [[-0.45, 3.55, 2.35], [-2.30, 5.10, 0.95], 24])
+LC = prm("lc", [[-0.5, 4.05, 2.45], [-2.30, 5.05, 0.95], 24])
 lc.location = V(LC[0]); lc.rotation_euler = (V(LC[1]) - V(LC[0])).to_track_quat('-Z', 'Y').to_euler(); lc.data.lens = LC[2]
 upd()
 
