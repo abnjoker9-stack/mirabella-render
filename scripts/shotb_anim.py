@@ -354,7 +354,7 @@ for fc in RCUT.animation_data.action.fcurves:
 # ------------------------------------------------------------------ setback: top front row slides, caught, put back
 top = TROWS["Front"][nr - 1]["obj"]
 SL0, SL_CATCH, SL_BACK = max(L_last_row + 6, 362), 380, 402
-slide = SLOPE_DOWN * 0.55 + NORMAL_OUT * 0.045
+slide = SLOPE_DOWN * 0.70 + NORMAL_OUT * 0.045
 def dl(o, f, vec, interp='BEZIER', easing=None):
     for i in range(3):
         o.delta_location[i] = vec[i]; o.keyframe_insert("delta_location", index=i, frame=f)
