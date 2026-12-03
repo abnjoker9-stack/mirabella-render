@@ -40,6 +40,8 @@ jobs:
           mkdir -p scene out && unzip -q -o pkg.zip -d scene && ls -la scene scene/* | head -50
       - name: Inspect
         run: ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot.blend --python scripts/inspect_scene.py -- out/inspect.json scene/style_reference/saw_soft_v2b.blend 2>&1 | tail -40
+      - name: Inspect SaW
+        run: ./blender-4.3.2-linux-x64/blender -b scene/style_reference/saw_soft_v2b.blend --python scripts/inspect_saw.py -- out/saw.json 2>&1 | tail -5
       - name: Edit
         if: inputs.edit == '1'
         run: ./blender-4.3.2-linux-x64/blender -b scene/mirabella_house_plot.blend --python scripts/edit_mira.py -- scene out/mirabella_house_plot_v2.blend 2>&1 | grep -vE "^Fra:|^Read" | tail -150
