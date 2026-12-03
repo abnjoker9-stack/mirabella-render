@@ -10,13 +10,13 @@ view, out = a[0], a[1]
 spp = int(a[2]) if len(a) > 2 else 256
 lawn = float(a[3]) if len(a) > 3 else 1.0
 sc = bpy.context.scene
-TMP = {  # name: (location, target, lens, ortho_scale or None)
-    "Front":  ((0.0, -30.0, 5.0), (0.0, 5.0, 2.0), 50, None),
-    "Back":   ((0.0, 40.0, 6.0), (0.0, 6.0, 2.0), 50, None),
-    "Left":   ((-34.0, 6.0, 6.0), (0.0, 6.0, 2.0), 50, None),
-    "Right":  ((34.0, 6.0, 6.0), (0.0, 6.0, 2.0), 50, None),
-    "Aerial": ((22.0, -24.0, 22.0), (0.0, 4.0, 1.0), 40, None),
-    "Top":    ((0.0, 0.0, 60.0), (0.0, 0.01, 0.0), 50, 38.0),
+TMP = {  # name: (location, target, lens, ortho_scale or None)  - framed for 1080x1920 portrait (whole plot + house)
+    "Front":  ((0.0, -38.0, 24.0), (0.0, 0.5, 1.0), 31.9, None),
+    "Back":   ((0.0, 39.0, 24.0), (0.0, 0.5, 1.0), 32.7, None),
+    "Left":   ((-38.5, 0.5, 24.0), (0.0, 0.5, 1.0), 30.8, None),
+    "Right":  ((38.5, 0.5, 24.0), (0.0, 0.5, 1.0), 30.8, None),
+    "Aerial": ((26.0, -27.0, 30.0), (0.0, 0.5, 0.0), 29.2, None),
+    "Top":    ((0.0, -1.5, 60.0), (0.0, -1.49, 0.0), 50, 40.0),
 }
 CAMS = {"Front34": "Cam_Mira_Front34", "Interior": "Cam_Mira_Interior", "LivingClose": "Cam_Mira_LivingClose"}
 if view in CAMS:
