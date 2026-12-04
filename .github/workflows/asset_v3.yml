@@ -1,0 +1,22 @@
+name: Exterior v3 master asset
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        default: 'exterior-v3'
+permissions:
+  contents: write
+jobs:
+  master:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Encode 1080x1920 master from the release frames and attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg unzip
+          gh release download ${{ inputs.tag }} --repo ${{ github.repository }} -p 'frames_part*.zip'
+          mkdir f && unzip -q frames_part1.zip -d f && unzip -q frames_part2.zip -d f && ls f | wc -l
+          ffmpeg -v error -y -framerate 30 -start_number 0 -i f/frame_%04d.png -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart -an exterior_v3_1080.mp4
+          ffprobe -v error -count_frames -show_entries stream=nb_read_frames:format=duration,size -of compact exterior_v3_1080.mp4
+          gh release upload ${{ inputs.tag }} exterior_v3_1080.mp4 --clobber --repo ${{ github.repository }}
